@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   LogOut,
+  MessagesSquare,
   Settings,
   Sparkles,
   User,
@@ -35,7 +36,6 @@ type NavItem = NavLink & {
 
 // Five top-level items: two standalone tabs and three grouped pills.
 // Clicking a grouped pill opens its default page (its own href); the chevron reveals the siblings.
-// Note the group "Conversations" lands on the page labelled "Inbox".
 export const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/whatsapp", label: "WhatsApp" },
@@ -91,7 +91,7 @@ export function TopNav() {
 
   return (
     <header className="sticky top-0 z-40 border-b bg-white">
-      <div className="mx-auto flex h-[60px] max-w-[1680px] items-center gap-8 px-4 sm:px-6">
+      <div className="mx-auto flex h-[60px] max-w-[1680px] items-center gap-3 px-4 sm:gap-8 sm:px-6">
         <Link
           href="/dashboard"
           className="flex shrink-0 items-center gap-2.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-slate-900/20"
@@ -110,7 +110,7 @@ export function TopNav() {
 
         <nav
           aria-label="Main"
-          className="flex min-w-0 flex-1 items-center gap-1"
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
           {NAV_ITEMS.map((item) => {
             const active =
@@ -156,6 +156,7 @@ export function TopNav() {
                     "rounded-l-lg py-1.5 pr-1 pl-3"
                   )}
                 >
+                  {item.href === "/conversations" && <MessagesSquare className="mr-1.5 inline size-4 align-[-3px]" aria-hidden />}
                   {item.label}
                 </Link>
 

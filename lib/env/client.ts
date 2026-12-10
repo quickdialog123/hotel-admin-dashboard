@@ -6,6 +6,14 @@ const clientEnvSchema = z.object({
   NEXT_PUBLIC_META_APP_ID: z.string().min(1),
   NEXT_PUBLIC_META_CONFIG_ID: z.string().min(1),
   NEXT_PUBLIC_META_GRAPH_VERSION: z.string().min(1).default("v26.0"),
+  NEXT_PUBLIC_APP_TIMEZONE: z.string().refine((timezone) => {
+    try {
+      new Intl.DateTimeFormat("en-GB", { timeZone: timezone })
+      return true
+    } catch {
+      return false
+    }
+  }, "Invalid timezone"),
 })
 
 const parsed = clientEnvSchema.safeParse({
@@ -14,6 +22,7 @@ const parsed = clientEnvSchema.safeParse({
   NEXT_PUBLIC_META_APP_ID: process.env.NEXT_PUBLIC_META_APP_ID,
   NEXT_PUBLIC_META_CONFIG_ID: process.env.NEXT_PUBLIC_META_CONFIG_ID,
   NEXT_PUBLIC_META_GRAPH_VERSION: process.env.NEXT_PUBLIC_META_GRAPH_VERSION,
+  NEXT_PUBLIC_APP_TIMEZONE: process.env.NEXT_PUBLIC_APP_TIMEZONE,
 })
 
 if (!parsed.success) {
