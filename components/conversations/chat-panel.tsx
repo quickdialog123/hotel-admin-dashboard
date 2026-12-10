@@ -1,24 +1,39 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react"
-import { useIsMutating, useMutationState, useQueryClient } from "@tanstack/react-query"
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  type Dispatch,
+  type SetStateAction,
+} from "react"
+import {
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { ArrowLeft, MessagesSquare } from "lucide-react"
 import { HTTPError } from "ky"
 import { useSession } from "next-auth/react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { sendMessageRequestSchema, type UpdateConversationRequest } from "@/lib/api/conversation-schemas"
+import type { UpdateConversationRequest } from "@/lib/api/conversation-schemas"
 import {
   useConversation,
   useConversationMessages,
 } from "@/lib/conversations/conversations.hooks"
-import {
-  useMarkConversationAsRead,
-  useSendMessage,
-  useUpdateConversationStatus,
-} from "@/lib/conversations/conversations.mutation"
+import { useUpdateConversationStatus } from "@/lib/conversations/conversations.mutation"
 import { conversationMutationKeys } from "@/lib/conversations/conversations.keys"
+import { getConversationErrorMessage } from "@/lib/conversations/conversations.errors"
+import {
+  useConversationRead,
+  type ReadAttempt,
+} from "@/lib/conversations/use-conversation-read"
+import {
+  useConversationSend,
+  type SendAttempt,
+} from "@/lib/conversations/use-conversation-send"
+
 import { ChatHeader } from "./chat-header"
 import { MessageComposer } from "./message-composer"
 import { flattenMessagePages } from "./message-history"
@@ -34,9 +49,6 @@ type ChatPanelProps = {
   setSendAttempts: Dispatch<SetStateAction<Map<string, SendAttempt>>>
   onBack: () => void
 }
-
-export type ReadAttempt = { messageId: string; failed: boolean }
-export type SendAttempt = { content: string; idempotencyKey: string; error?: string }
 
 function isAccessError(error: unknown): boolean {
   return (
@@ -55,43 +67,75 @@ export function ChatPanel({
   onBack,
 }: ChatPanelProps) {
   const { data: session, status: sessionStatus } = useSession()
+
   const userId = session?.user.userId ?? ""
   const hotelId = session?.user.hotelId ?? ""
-  const readKey = useMemo(
-    () => conversationMutationKeys.read(userId, hotelId, selectedConversationId ?? ""),
-    [userId, hotelId, selectedConversationId]
-  )
-  const statusKey = useMemo(
-    () => conversationMutationKeys.status(userId, hotelId, selectedConversationId ?? ""),
-    [userId, hotelId, selectedConversationId]
-  )
-  const sendKey = useMemo(
-    () => conversationMutationKeys.send(userId, hotelId, selectedConversationId ?? ""),
-    [userId, hotelId, selectedConversationId]
-  )
+  const isAuthenticated = sessionStatus === "authenticated"
+
   const queryClient = useQueryClient()
+  const chatRef = useRef<HTMLElement>(null)
+
   const detailQuery = useConversation(selectedConversationId)
   const messagesQuery = useConversationMessages(selectedConversationId)
-  const readMutation = useMarkConversationAsRead(selectedConversationId)
   const statusMutation = useUpdateConversationStatus(selectedConversationId)
-  const sendMutation = useSendMessage(selectedConversationId)
-  const pendingReadCount = useIsMutating({ mutationKey: readKey, exact: true })
-  const pendingSendCount = useIsMutating({ mutationKey: sendKey, exact: true })
+
+  const statusKey = useMemo(
+    () =>
+      conversationMutationKeys.status(
+        userId,
+        hotelId,
+        selectedConversationId ?? ""
+      ),
+    [userId, hotelId, selectedConversationId]
+  )
+
   const pendingStatuses = useMutationState({
-    filters: { mutationKey: statusKey, exact: true, status: "pending" },
+    filters: {
+      mutationKey: statusKey,
+      exact: true,
+      status: "pending",
+    },
     select: (mutation) => {
-      const variables = mutation.state.variables as { payload: UpdateConversationRequest } | undefined
+      const variables = mutation.state.variables as
+        | { payload: UpdateConversationRequest }
+        | undefined
+
       return variables?.payload.status ?? null
     },
   })
+
   const pendingStatus = pendingStatuses.at(-1) ?? null
   const statusPending = pendingStatuses.length > 0
-  const chatRef = useRef<HTMLElement>(null)
 
   const conversation =
     detailQuery.data?.id === selectedConversationId
       ? detailQuery.data
       : null
+
+  const conversationId = conversation?.id
+
+  const hasDetailError = detailQuery.isError && !conversation
+
+  const hasAccessError =
+    isAccessError(detailQuery.error) ||
+    isAccessError(messagesQuery.error)
+
+  const hasMessageError =
+    messagesQuery.isError && !messagesQuery.data
+
+  const messages = flattenMessagePages(
+    messagesQuery.data?.pages ?? []
+  )
+
+  const latestMessage = messages.at(-1)
+
+  const latestMessageId =
+    latestMessage?.conversationId === selectedConversationId
+      ? latestMessage.id
+      : null
+
+  const unreadCount = conversation?.unreadCount ?? 0
+  const historyLoaded = Boolean(messagesQuery.data)
 
   const { fetchNextPage } = messagesQuery
 
@@ -100,149 +144,66 @@ export function ChatPanel({
     [fetchNextPage]
   )
 
-  const hasDetailError = detailQuery.isError && !conversation
+  const { canRetryRead, retryRead } = useConversationRead({
+    userId,
+    hotelId,
+    isAuthenticated,
+    conversationId,
+    selectedConversationId,
+    latestMessageId,
+    unreadCount,
+    historyLoaded,
+    hasAccessError,
+    mobileChatOpen,
+    chatRef,
+    readAttempts,
+    setReadAttempts,
+  })
 
-  const hasAccessError =
-    isAccessError(detailQuery.error) ||
-    isAccessError(messagesQuery.error)
-
-  const messages = flattenMessagePages(
-    messagesQuery.data?.pages ?? []
-  )
-  const latestMessage = messages.at(-1)
-  const latestMessageId = latestMessage?.conversationId === selectedConversationId
-    ? latestMessage.id
-    : null
-  const conversationId = conversation?.id
-  const sendAttempt = conversationId ? sendAttempts.get(conversationId) : undefined
-  const unreadCount = conversation?.unreadCount ?? 0
-  const historyLoaded = Boolean(messagesQuery.data)
-  const { mutateAsync: markRead } = readMutation
-  const readAttempt = conversationId ? readAttempts.get(conversationId) : undefined
-  const canRetryRead = sessionStatus === "authenticated" && Boolean(userId && hotelId) &&
-    conversationId === selectedConversationId && historyLoaded &&
-    readAttempt?.messageId === latestMessageId && readAttempt.failed &&
-    unreadCount > 0 && !hasAccessError && pendingReadCount === 0
-
-  const hasMessageError =
-    messagesQuery.isError && !messagesQuery.data
-
-  const canSend = sessionStatus === "authenticated" && Boolean(userId && hotelId) &&
-    conversationId === selectedConversationId && conversation?.status === "OPEN" &&
-    conversation.whatsappAccount.status === "CONNECTED" && conversation.isWindowOpen &&
-    conversation.windowExpiresAt !== null &&
-    !hasAccessError && pendingSendCount === 0
-
-  const markIfVisible = useCallback((retry: boolean) => {
-    if (
-      sessionStatus !== "authenticated" || !userId || !hotelId ||
-      !conversationId || conversationId !== selectedConversationId ||
-      unreadCount === 0 || !historyLoaded || !latestMessageId || hasAccessError ||
-      pendingReadCount > 0 || queryClient.isMutating({ mutationKey: readKey, exact: true }) > 0 ||
-      document.visibilityState !== "visible" ||
-      (!mobileChatOpen && !window.matchMedia("(min-width: 768px)").matches) ||
-      !chatRef.current?.getClientRects().length
-    ) return
-
-    const attempt = readAttempts.get(conversationId)
-    if (retry ? attempt?.messageId !== latestMessageId || !attempt.failed
-      : attempt?.messageId === latestMessageId) return
-
-    setReadAttempts((previous) => new Map(previous).set(conversationId, {
-      messageId: latestMessageId,
-      failed: false,
-    }))
-    void markRead({
-      id: conversationId,
-      payload: { lastReadMessageId: latestMessageId },
-    }).catch(() => {
-      setReadAttempts((previous) => {
-        const current = previous.get(conversationId)
-        if (current?.messageId !== latestMessageId) return previous
-        return new Map(previous).set(conversationId, { messageId: latestMessageId, failed: true })
-      })
-    })
-  }, [
-    sessionStatus, userId, hotelId, conversationId, selectedConversationId,
-    unreadCount, historyLoaded, latestMessageId, hasAccessError,
-    pendingReadCount, queryClient, readKey, mobileChatOpen, readAttempts,
-    setReadAttempts, markRead,
-  ])
-
-  useEffect(() => {
-    const tryAutomaticRead = () => markIfVisible(false)
-    tryAutomaticRead()
-    window.addEventListener("resize", tryAutomaticRead)
-    document.addEventListener("visibilitychange", tryAutomaticRead)
-    return () => {
-      window.removeEventListener("resize", tryAutomaticRead)
-      document.removeEventListener("visibilitychange", tryAutomaticRead)
-    }
-  }, [markIfVisible])
-
-  async function sendTextMessage(content: string) {
-    if (
-      !canSend || !conversation || conversation.id !== selectedConversationId ||
-      !conversation.windowExpiresAt || !(Date.parse(conversation.windowExpiresAt) > Date.now()) ||
-      queryClient.isMutating({ mutationKey: sendKey, exact: true }) > 0
-    ) {
-      throw new Error("Replies are unavailable for this conversation right now.")
-    }
-
-    const normalizedContent = sendMessageRequestSchema.shape.content.parse(content)
-    const previousAttempt = sendAttempts.get(conversation.id)
-    const attempt: SendAttempt = previousAttempt?.content === normalizedContent
-      ? { ...previousAttempt, error: undefined }
-      : { content: normalizedContent, idempotencyKey: crypto.randomUUID() }
-    const id = conversation.id
-    setSendAttempts((previous) => new Map(previous).set(id, attempt))
-
-    try {
-      await sendMutation.mutateAsync({
-        id,
-        payload: { type: "TEXT", content: attempt.content, idempotencyKey: attempt.idempotencyKey },
-      })
-      setSendAttempts((previous) => {
-        if (previous.get(id)?.idempotencyKey !== attempt.idempotencyKey) return previous
-        const next = new Map(previous)
-        next.delete(id)
-        return next
-      })
-    } catch (error) {
-      setSendAttempts((previous) => {
-        if (previous.get(id)?.idempotencyKey !== attempt.idempotencyKey) return previous
-        return new Map(previous).set(id, {
-          ...attempt,
-          error: error instanceof Error ? error.message : "Message could not be submitted.",
-        })
-      })
-      throw error
-    }
-  }
-
-  function handleDraftChange() {
-    if (!conversationId) return
-    setSendAttempts((previous) => {
-      const attempt = previous.get(conversationId)
-      if (!attempt?.error) return previous
-      return new Map(previous).set(conversationId, { ...attempt, error: undefined })
-    })
-  }
+  const {
+    canSend,
+    sendAttempt,
+    sendTextMessage,
+    handleDraftChange,
+  } = useConversationSend({
+    userId,
+    hotelId,
+    isAuthenticated,
+    conversation,
+    selectedConversationId,
+    hasAccessError,
+    sendAttempts,
+    setSendAttempts,
+  })
 
   async function toggleStatus() {
     if (
-      sessionStatus !== "authenticated" || !userId || !hotelId ||
-      !conversation || conversation.id !== selectedConversationId || statusPending ||
-      queryClient.isMutating({ mutationKey: statusKey, exact: true }) > 0
+      !isAuthenticated ||
+      !userId ||
+      !hotelId ||
+      !conversation ||
+      conversation.id !== selectedConversationId ||
+      statusPending ||
+      queryClient.isMutating({
+        mutationKey: statusKey,
+        exact: true,
+      }) > 0
     ) return
 
     try {
       await statusMutation.mutateAsync({
         id: conversation.id,
-        payload: { status: conversation.status === "OPEN" ? "CLOSED" : "OPEN" },
+        payload: {
+          status: conversation.status === "OPEN" ? "CLOSED" : "OPEN",
+        },
       })
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not update conversation")
+      toast.error(
+        getConversationErrorMessage(
+          error,
+          "Could not update the conversation. Please try again."
+        )
+      )
     }
   }
 
@@ -331,9 +292,20 @@ export function ChatPanel({
               />
 
               {canRetryRead && (
-                <div role="alert" className="absolute bottom-20 right-4 z-10 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-lg border bg-card px-3 py-2 text-xs text-destructive shadow-sm">
-                  <span>Could not mark this conversation as read.</span>
-                  <Button type="button" variant="outline" size="sm" onClick={() => markIfVisible(true)}>
+                <div
+                  role="alert"
+                  className="absolute bottom-20 right-4 z-10 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-lg border bg-card px-3 py-2 text-xs text-destructive shadow-sm"
+                >
+                  <span>
+                    Could not mark this conversation as read.
+                  </span>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={retryRead}
+                  >
                     Retry
                   </Button>
                 </div>
@@ -369,17 +341,11 @@ export function ChatPanel({
                 <MessageList
                   key={conversation.id}
                   messages={messages}
-                  pageCount={
-                    messagesQuery.data?.pages.length ?? 0
-                  }
+                  pageCount={messagesQuery.data?.pages.length ?? 0}
                   hasNextPage={Boolean(messagesQuery.hasNextPage)}
                   isFetching={messagesQuery.isFetching}
-                  isFetchingNextPage={
-                    messagesQuery.isFetchingNextPage
-                  }
-                  hasPageError={
-                    messagesQuery.isFetchNextPageError
-                  }
+                  isFetchingNextPage={messagesQuery.isFetchingNextPage}
+                  hasPageError={messagesQuery.isFetchNextPageError}
                   onLoadOlder={loadOlder}
                 />
               )}

@@ -12,6 +12,7 @@ import { Send } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { getConversationErrorMessage } from "@/lib/conversations/conversations.errors"
 
 import { messageSchema, validateMessage } from "./message-schema"
 
@@ -46,7 +47,9 @@ export function MessageComposer({
 
     onSubmit: async (values, helpers) => {
       if (
-        !canSend || submittingRef.current || !windowExpiresAt ||
+        !canSend ||
+        submittingRef.current ||
+        !windowExpiresAt ||
         !(Date.parse(windowExpiresAt) > Date.now())
       ) return
 
@@ -60,9 +63,10 @@ export function MessageComposer({
         helpers.resetForm({ values: { text: "" } })
       } catch (error) {
         helpers.setStatus(
-          error instanceof Error
-            ? error.message
-            : "Message could not be sent"
+          getConversationErrorMessage(
+            error,
+            "Could not send the message. Please try again."
+          )
         )
       } finally {
         submittingRef.current = false
@@ -71,26 +75,43 @@ export function MessageComposer({
   })
 
   const resetForm = formik.resetForm
+
   useEffect(() => {
-    const completed = previousOperationKey.current !== null && operationKey === null
+    const completed =
+      previousOperationKey.current !== null && operationKey === null
+
     previousOperationKey.current = operationKey
-    if (completed) resetForm({ values: { text: "" } })
+
+    if (completed) {
+      resetForm({ values: { text: "" } })
+    }
   }, [operationKey, resetForm])
 
   useEffect(() => {
     if (!windowExpiresAt) return
+
     const remainingMs = Date.parse(windowExpiresAt) - Date.now()
-    const timer = window.setTimeout(() => setWindowNowMs(Date.now()), Math.max(0, remainingMs + 1))
+
+    const timer = window.setTimeout(
+      () => setWindowNowMs(Date.now()),
+      Math.max(0, remainingMs + 1)
+    )
+
     return () => window.clearTimeout(timer)
   }, [windowExpiresAt])
 
   const textError =
     formik.submitCount > 0 ? formik.errors.text : undefined
 
-  const displayedSendError = typeof formik.status === "string" ? formik.status : sendError
-  const windowActive = Boolean(windowExpiresAt && Date.parse(windowExpiresAt) > windowNowMs)
+  const displayedSendError =
+    typeof formik.status === "string" ? formik.status : sendError
 
-  const isDisabled = !canSend || !windowActive || formik.isSubmitting
+  const windowActive = Boolean(
+    windowExpiresAt && Date.parse(windowExpiresAt) > windowNowMs
+  )
+
+  const isDisabled =
+    !canSend || !windowActive || formik.isSubmitting
 
   const isSendDisabled =
     isDisabled || !formik.values.text.trim()
@@ -101,6 +122,7 @@ export function MessageComposer({
     if (formik.status) {
       formik.setStatus(undefined)
     }
+
     onEdit()
   }
 

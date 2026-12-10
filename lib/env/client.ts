@@ -13,7 +13,7 @@ const clientEnvSchema = z.object({
     } catch {
       return false
     }
-  }, "Invalid timezone"),
+  }, "Invalid timezone").default("UTC"),
 })
 
 const parsed = clientEnvSchema.safeParse({

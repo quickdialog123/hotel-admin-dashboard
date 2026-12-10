@@ -5,7 +5,9 @@ import { useSession } from "next-auth/react"
 
 import { cn } from "@/lib/utils"
 import { useConversationsSocket } from "@/lib/conversations/use-conversations-socket"
-import { ChatPanel, type ReadAttempt, type SendAttempt } from "./chat-panel"
+import type { ReadAttempt } from "@/lib/conversations/use-conversation-read"
+import type { SendAttempt } from "@/lib/conversations/use-conversation-send"
+import { ChatPanel } from "./chat-panel"
 import { ConversationSidebar } from "./conversation-sidebar"
 
 export function ConversationsInbox() {

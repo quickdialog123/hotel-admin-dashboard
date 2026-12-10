@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { MessageCircle, Search } from "lucide-react"
 import { useSession } from "next-auth/react"
+import { HTTPError } from "ky"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -45,22 +46,36 @@ export function ConversationSidebar({
     unreadOnly: filter === "Unread" ? true : undefined,
     limit: 20,
   })
+
   const {
     hasNextPage,
     isFetching,
     fetchNextPage,
   } = conversationsQuery
+
   const conversations = flattenConversationPages(conversationsQuery.data?.pages ?? [])
   const searchPending = search.trim() !== debouncedSearch
+
   const isLoading =
     sessionStatus === "loading" ||
     (sessionStatus === "authenticated" && conversationsQuery.isPending)
+
   const hasSessionError =
     sessionStatus === "unauthenticated" ||
     (sessionStatus === "authenticated" &&
       (!session?.user.userId || !session?.user.hotelId))
-  const hasInitialError = conversationsQuery.isError && !conversationsQuery.data
-  const hasPageError = conversationsQuery.isFetchNextPageError && Boolean(conversationsQuery.data)
+
+  const hasAccessError =
+    conversationsQuery.error instanceof HTTPError &&
+    [401, 403].includes(conversationsQuery.error.response.status)
+
+  const hasInitialError =
+    hasAccessError ||
+    (conversationsQuery.isError && !conversationsQuery.data)
+
+  const hasPageError =
+    conversationsQuery.isFetchNextPageError && Boolean(conversationsQuery.data)
+
   const pageCount = conversationsQuery.data?.pages.length ?? 0
 
   useEffect(() => {
@@ -70,6 +85,7 @@ export function ConversationSidebar({
   useEffect(() => {
     const root = scrollRef.current
     const sentinel = sentinelRef.current
+
     if (
       !root || !sentinel || !hasNextPage ||
       isFetching || hasPageError || hasSessionError ||
@@ -77,6 +93,7 @@ export function ConversationSidebar({
     ) return
 
     let requested = false
+
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry.isIntersecting || requested || root.getClientRects().length === 0) return
@@ -87,6 +104,7 @@ export function ConversationSidebar({
     )
 
     observer.observe(sentinel)
+
     return () => observer.disconnect()
   }, [
     pageCount,
@@ -185,7 +203,11 @@ export function ConversationSidebar({
         </div>
       </div>
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-live="polite">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        aria-live="polite"
+      >
         {hasSessionError ? (
           <div className="px-5 py-10 text-center text-sm text-muted-foreground">
             {sessionStatus === "unauthenticated"
@@ -193,7 +215,11 @@ export function ConversationSidebar({
               : "A valid user and hotel are required to view conversations."}
           </div>
         ) : searchPending || isLoading ? (
-          <div role="status" aria-label="Loading conversations" className="space-y-4 p-4">
+          <div
+            role="status"
+            aria-label="Loading conversations"
+            className="space-y-4 p-4"
+          >
             {Array.from({ length: 5 }, (_, index) => (
               <div key={index} className="flex animate-pulse items-center gap-3">
                 <span className="size-11 shrink-0 rounded-full bg-muted" />
@@ -206,9 +232,20 @@ export function ConversationSidebar({
           </div>
         ) : hasInitialError ? (
           <div className="px-5 py-10 text-center">
-            <p className="text-sm font-medium">Could not load conversations</p>
-            <p className="mt-1 text-xs text-muted-foreground">Please try again.</p>
-            <Button type="button" variant="outline" className="mt-4" onClick={() => void conversationsQuery.refetch()}>
+            <p className="text-sm font-medium">
+              Could not load conversations
+            </p>
+
+            <p className="mt-1 text-xs text-muted-foreground">
+              Please try again.
+            </p>
+
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-4"
+              onClick={() => void conversationsQuery.refetch()}
+            >
               Retry
             </Button>
           </div>
@@ -226,9 +263,11 @@ export function ConversationSidebar({
             ) : (
               <div className="px-5 py-10 text-center">
                 <p className="text-sm font-medium">{emptyState.title}</p>
+
                 <p className="mt-1 text-xs text-muted-foreground">
                   {emptyState.description}
                 </p>
+
                 {search && (
                   <Button
                     type="button"
@@ -244,13 +283,25 @@ export function ConversationSidebar({
 
             {hasPageError ? (
               <div className="p-4 text-center">
-                <p className="mb-2 text-xs text-muted-foreground">Could not load more conversations.</p>
-                <Button type="button" variant="outline" disabled={conversationsQuery.isFetching} onClick={retryLoadMore}>
+                <p className="mb-2 text-xs text-muted-foreground">
+                  Could not load more conversations.
+                </p>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={conversationsQuery.isFetching}
+                  onClick={retryLoadMore}
+                >
                   Retry loading
                 </Button>
               </div>
             ) : conversationsQuery.hasNextPage ? (
-              <div ref={sentinelRef} role="status" className="min-h-6 p-3 text-center text-xs text-muted-foreground">
+              <div
+                ref={sentinelRef}
+                role="status"
+                className="min-h-6 p-3 text-center text-xs text-muted-foreground"
+              >
                 {conversationsQuery.isFetchingNextPage && "Loading more conversations..."}
               </div>
             ) : null}
