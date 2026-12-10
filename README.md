@@ -61,3 +61,11 @@ Error handling already works: any thrown `Error` from an API function surfaces i
 ## Design notes
 
 Monochrome (near-black `#111` as the only accent). Colour is used only for errors (red), "needs attention" / out-of-stock (amber) and the light indigo "in progress" pill.
+
+### Application timezone
+
+Set `NEXT_PUBLIC_APP_TIMEZONE` to configure the application's
+date and time display. Defaults to UTC.
+
+Example:
+NEXT_PUBLIC_APP_TIMEZONE=Africa/Casablanca
